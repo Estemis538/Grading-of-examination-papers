@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import io
+import posixpath
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ from pathlib import Path
 import docx
 from docx.document import Document as DocxDocument
 from docx.opc.exceptions import PackageNotFoundError
+from lxml import etree
 
 from core.formats import (
     DOCX_MAIN_CONTENT_TYPE,
@@ -214,22 +216,208 @@ def _open_docx_package(source: Path | io.BytesIO, name: str) -> DocxDocument:
         ) from None
 
 
-def _repack_as_docx(path: Path, main_type: str) -> io.BytesIO:
-    """Копия пакета в памяти с типом главной части «документ DOCX».
+# Пространства имён формата Strict Open XML (ISO/IEC 29500 Strict) и их аналоги
+# в обычном (Transitional) DOCX, который понимают python-docx и большинство программ.
+_STRICT_NAMESPACES = (
+    ("http://purl.oclc.org/ooxml/officeDocument/relationships/extendedProperties",
+     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties"),
+    ("http://purl.oclc.org/ooxml/officeDocument/relationships/customProperties",
+     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties"),
+    ("http://purl.oclc.org/ooxml/officeDocument/extendedProperties",
+     "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"),
+    ("http://purl.oclc.org/ooxml/officeDocument/customProperties",
+     "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"),
+    ("http://purl.oclc.org/ooxml/officeDocument/relationships",
+     "http://schemas.openxmlformats.org/officeDocument/2006/relationships"),
+    ("http://purl.oclc.org/ooxml/officeDocument/math", "http://schemas.openxmlformats.org/officeDocument/2006/math"),
+    ("http://purl.oclc.org/ooxml/officeDocument/docPropsVTypes",
+     "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"),
+    ("http://purl.oclc.org/ooxml/officeDocument/sharedTypes",
+     "http://schemas.openxmlformats.org/officeDocument/2006/sharedTypes"),
+    ("http://purl.oclc.org/ooxml/officeDocument/bibliography",
+     "http://schemas.openxmlformats.org/officeDocument/2006/bibliography"),
+    ("http://purl.oclc.org/ooxml/officeDocument/customXml",
+     "http://schemas.openxmlformats.org/officeDocument/2006/customXml"),
+    ("http://purl.oclc.org/ooxml/wordprocessingml/main", "http://schemas.openxmlformats.org/wordprocessingml/2006/main"),
+    ("http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
+     "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"),
+    ("http://purl.oclc.org/ooxml/drawingml/picture", "http://schemas.openxmlformats.org/drawingml/2006/picture"),
+    ("http://purl.oclc.org/ooxml/drawingml/chart", "http://schemas.openxmlformats.org/drawingml/2006/chart"),
+    ("http://purl.oclc.org/ooxml/drawingml/main", "http://schemas.openxmlformats.org/drawingml/2006/main"),
+    ("http://purl.oclc.org/ooxml/schemaLibrary/main", "http://schemas.openxmlformats.org/schemaLibrary/2006/main"),
+)
+_STRICT_MARKER = b"http://purl.oclc.org/ooxml/"
+_RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 
-    Шаблоны (.dotx) и документы с макросами (.docm) отличаются от .docx
-    только этой строкой; разметка текста и стилей у них та же. Макросы
-    при этом не выполняются и не затрагиваются.
+
+def _rels_base(rels_name: str) -> str:
+    """«word/_rels/document.xml.rels» → «word»; «_rels/.rels» → «»."""
+    folder = posixpath.dirname(posixpath.dirname(rels_name))
+    return folder
+
+
+def _resolve_target(base: str, target: str) -> str:
+    target = target.split("#", 1)[0]
+    path = target.lstrip("/") if target.startswith("/") else posixpath.join(base, target)
+    return posixpath.normpath(path).lstrip("/")
+
+
+def _drop_missing_parts(parts: dict[str, bytes]) -> list[str]:
+    """Удалить ссылки на части пакета, которых нет в архиве. Возвращает имена отсутствующих частей."""
+    existing = {name.lower() for name in parts}
+    missing: list[str] = []
+    for name in [n for n in parts if n.lower().endswith(".rels")]:
+        try:
+            root = etree.fromstring(parts[name])
+        except etree.XMLSyntaxError:
+            continue
+        changed = False
+        for rel in list(root):
+            if rel.get("TargetMode") == "External" or not rel.get("Target"):
+                continue
+            target = _resolve_target(_rels_base(name), rel.get("Target"))
+            if target.lower() not in existing:
+                root.remove(rel)
+                missing.append(target)
+                changed = True
+        if changed:
+            parts[name] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+    content_types = parts.get("[Content_Types].xml")
+    if content_types is not None:
+        try:
+            root = etree.fromstring(content_types)
+        except etree.XMLSyntaxError:
+            root = None
+        if root is not None:
+            changed = False
+            for override in root.findall(f"{{{_CT_NS}}}Override"):
+                part_name = (override.get("PartName") or "").lstrip("/")
+                if part_name and part_name.lower() not in existing:
+                    root.remove(override)
+                    changed = True
+            if changed:
+                parts["[Content_Types].xml"] = etree.tostring(
+                    root, xml_declaration=True, encoding="UTF-8", standalone=True
+                )
+    return sorted(set(missing))
+
+
+_STYLES_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"
+_OFFICE_DOCUMENT_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+_STYLES_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"
+# Стили, которые Word использует, если в документе нет части стилей: Times New Roman 10 pt,
+# одинарный интервал, без отступов. Без этой подстановки python-docx взял бы свой шаблон (12 pt).
+_WORD_BUILTIN_STYLES = (
+    b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    b'<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+    b'<w:docDefaults><w:rPrDefault><w:rPr>'
+    b'<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>'
+    b'<w:sz w:val="20"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults>'
+    b'<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+    b'</w:styles>'
+)
+
+
+def _main_part_name(parts: dict[str, bytes]) -> str | None:
+    try:
+        root = etree.fromstring(parts["_rels/.rels"])
+    except (KeyError, etree.XMLSyntaxError):
+        return None
+    for rel in root:
+        if rel.get("Type") == _OFFICE_DOCUMENT_REL and rel.get("Target"):
+            return _resolve_target("", rel.get("Target"))
+    return None
+
+
+def _ensure_styles_part(parts: dict[str, bytes], infos: list[zipfile.ZipInfo]) -> bool:
+    """Добавить часть стилей со встроенными значениями Word, если её нет. True — если добавлена."""
+    main = _main_part_name(parts)
+    if main is None or main not in parts:
+        return False
+    folder, file_name = posixpath.split(main)
+    rels_name = posixpath.join(folder, "_rels", f"{file_name}.rels")
+    if rels_name in parts:
+        root = etree.fromstring(parts[rels_name])
+        if any(rel.get("Type") == _STYLES_REL for rel in root):
+            return False
+    else:
+        root = etree.Element(f"{{{_RELS_NS}}}Relationships", nsmap={None: _RELS_NS})
+        infos.append(zipfile.ZipInfo(rels_name))
+    used = {rel.get("Id") for rel in root}
+    rel_id = next(f"rIdStyles{i}" for i in range(1, 1000) if f"rIdStyles{i}" not in used)
+    etree.SubElement(root, f"{{{_RELS_NS}}}Relationship", Id=rel_id, Type=_STYLES_REL, Target="checkerStyles.xml")
+    parts[rels_name] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+    styles_name = posixpath.join(folder, "checkerStyles.xml")
+    parts[styles_name] = _WORD_BUILTIN_STYLES
+    infos.append(zipfile.ZipInfo(styles_name))
+    ct_root = etree.fromstring(parts["[Content_Types].xml"])
+    etree.SubElement(ct_root, f"{{{_CT_NS}}}Override", PartName=f"/{styles_name}", ContentType=_STYLES_CONTENT_TYPE)
+    parts["[Content_Types].xml"] = etree.tostring(ct_root, xml_declaration=True, encoding="UTF-8", standalone=True)
+    return True
+
+
+def _normalize_package(path: Path, main_type: str) -> tuple[io.BytesIO | None, list[str]]:
+    """Привести пакет к виду, который читает python-docx, не меняя оформления.
+
+    * .docm/.dotx/.dotm: тип главной части меняется на «документ DOCX»
+      (разметка текста и стилей у них та же; макросы не выполняются);
+    * Strict Open XML: пространства имён заменяются на обычные;
+    * ссылки на отсутствующие части пакета удаляются (Word такие файлы открывает).
+
+    Возвращает (пакет в памяти или None, если менять ничего не нужно; примечания для отчёта).
     """
+    with zipfile.ZipFile(path) as archive:
+        infos = archive.infolist()
+        parts = {info.filename: archive.read(info.filename) for info in infos if not info.is_dir()}
+
+    notes: list[str] = []
+    changed = False
+
+    if main_type != DOCX_MAIN_CONTENT_TYPE:
+        ct = parts["[Content_Types].xml"]
+        parts["[Content_Types].xml"] = ct.replace(main_type.encode("utf-8"), DOCX_MAIN_CONTENT_TYPE.encode("utf-8"))
+        changed = True
+
+    if any(_STRICT_MARKER in data for name, data in parts.items() if name.lower().endswith(".rels")):
+        for name, data in parts.items():
+            if name.lower().endswith((".xml", ".rels")) and _STRICT_MARKER in data:
+                for strict, transitional in _STRICT_NAMESPACES:
+                    data = data.replace(strict.encode("ascii"), transitional.encode("ascii"))
+                parts[name] = data
+        notes.append(
+            "Документ сохранён в формате Strict Open XML; перед проверкой он приведён к обычному формату DOCX "
+            "(оформление при этом не меняется)."
+        )
+        changed = True
+
+    missing = _drop_missing_parts(parts)
+    if missing:
+        shown = ", ".join(missing[:5]) + (" и др." if len(missing) > 5 else "")
+        notes.append(
+            f"В файле не хватает частей, на которые он ссылается ({shown}); проверка выполнена без них. "
+            "Если документ выглядит в Word иначе, пересохраните его в Word."
+        )
+        changed = True
+
+    if _ensure_styles_part(parts, infos):
+        notes.append(
+            "В документе нет стилей оформления (так сохраняют некоторые конвертеры и онлайн-редакторы). "
+            "Проверка выполнена так, как документ показывает Word: Times New Roman 10 pt, одинарный интервал."
+        )
+        changed = True
+
+    if not changed:
+        return None, notes
     buffer = io.BytesIO()
-    with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as target:
-        for item in source.infolist():
-            data = source.read(item.filename)
-            if item.filename == "[Content_Types].xml":
-                data = data.replace(main_type.encode("utf-8"), DOCX_MAIN_CONTENT_TYPE.encode("utf-8"))
-            target.writestr(item, data)
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as target:
+        for info in infos:
+            if info.filename in parts:
+                target.writestr(info, parts[info.filename])
     buffer.seek(0)
-    return buffer
+    return buffer, notes
 
 
 def open_document(path: str | Path) -> OpenedDocument:
@@ -256,14 +444,11 @@ def open_document(path: str | Path) -> OpenedDocument:
         return OpenedDocument(path, fmt, document, [note])
 
     main_type = _ooxml_main_type(path)
-    if main_type == DOCX_MAIN_CONTENT_TYPE:
-        return OpenedDocument(path, fmt, _open_docx_package(path, path.name))
-
-    document = _open_docx_package(_repack_as_docx(path, main_type), path.name)
-    notes = []
-    if fmt.suffix in (".docm", ".dotm"):
+    package, notes = _normalize_package(path, main_type)
+    document = _open_docx_package(package if package is not None else path, path.name)
+    if fmt.suffix in (".docm", ".dotm") or "macroEnabled" in main_type:
         notes.append("Документ содержит макросы; при проверке они не выполняются и не учитываются.")
-    if fmt.suffix in (".dotx", ".dotm"):
+    if fmt.suffix in (".dotx", ".dotm") or "template" in main_type:
         notes.append("Проверяется шаблон Word: оформление оценивается так же, как у обычного документа.")
     return OpenedDocument(path, fmt, document, notes)
 

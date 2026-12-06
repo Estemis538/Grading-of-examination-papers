@@ -22,7 +22,7 @@ from lxml import etree
 from core.element_classifier import ElementKind, ParagraphFeatures, classify
 from core.models import Location, LocationKind
 from core.style_resolver import LineSpacing, Resolved, StyleResolver, W_NS, w
-from core.units import emu_to_mm, twips_to_mm
+from core.units import emu_to_mm, parse_twips, twips_to_mm
 
 M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -373,7 +373,7 @@ class _ModelBuilder:
                 return emu_to_mm(length) if length is not None else None
 
             gutter_el = sect_pr.find(w("pgMar"))
-            gutter_twips = float(gutter_el.get(w("gutter"), "0") or 0) if gutter_el is not None else 0.0
+            gutter_twips = (parse_twips(gutter_el.get(w("gutter"), "0") or "0") or 0.0) if gutter_el is not None else 0.0
             title_pg = sect_pr.find(w("titlePg"))
 
             sections.append(

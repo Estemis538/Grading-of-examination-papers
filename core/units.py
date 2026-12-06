@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import re
+
 MM_PER_INCH = 25.4
 POINTS_PER_INCH = 72
 TWIPS_PER_POINT = 20
@@ -56,3 +58,39 @@ def format_pt(value: float) -> str:
 def is_close(actual: float, expected: float, tolerance: float) -> bool:
     # Небольшой запас компенсирует погрешность округления при переводе единиц.
     return abs(actual - expected) <= tolerance + 1e-9
+
+
+# Формат Strict Open XML (и некоторые редакторы) допускает значения с единицами:
+# «14pt», «1.25cm», «12.5mm», «0.5in», «3pc». Обычный DOCX — просто числа.
+_UNIVERSAL_MEASURE_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*(mm|cm|in|pt|pc|pi)\s*$", re.IGNORECASE)
+_POINTS_PER_UNIT = {"mm": POINTS_PER_INCH / MM_PER_INCH, "cm": POINTS_PER_INCH / MM_PER_INCH * 10,
+                    "in": POINTS_PER_INCH, "pt": 1.0, "pc": 12.0, "pi": 12.0}
+
+
+def _measure_points(value: str) -> float | None:
+    match = _UNIVERSAL_MEASURE_RE.match(value)
+    if not match:
+        return None
+    return float(match.group(1)) * _POINTS_PER_UNIT[match.group(2).lower()]
+
+
+def parse_twips(value: str | None) -> float | None:
+    """Значение в twip: число («709») или величина с единицами («1.25cm»). None — не распознано."""
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        points = _measure_points(value)
+        return points * TWIPS_PER_POINT if points is not None else None
+
+
+def parse_half_points(value: str | None) -> float | None:
+    """Размер шрифта в полупунктах: «28» или «14pt»."""
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        points = _measure_points(value)
+        return points * 2 if points is not None else None

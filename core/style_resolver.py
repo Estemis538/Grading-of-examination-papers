@@ -26,7 +26,15 @@ from docx.document import Document as DocxDocument
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from lxml import etree
 
-from core.units import LINE_SPACING_AUTO_UNIT, format_number, half_points_to_pt, twips_to_mm, twips_to_pt
+from core.units import (
+    LINE_SPACING_AUTO_UNIT,
+    format_number,
+    half_points_to_pt,
+    parse_half_points,
+    parse_twips,
+    twips_to_mm,
+    twips_to_pt,
+)
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -325,10 +333,14 @@ class StyleResolver:
                         None, kind, name,
                         "отступ задан в символах, его размер в миллиметрах зависит от шрифта",
                     )
-            if ind.get(w("hanging")) is not None:
-                return Resolved(-twips_to_mm(float(ind.get(w("hanging")))), kind, name)
-            if ind.get(w("firstLine")) is not None:
-                return Resolved(twips_to_mm(float(ind.get(w("firstLine")))), kind, name)
+            for attr, sign in (("hanging", -1), ("firstLine", 1)):
+                raw = ind.get(w(attr))
+                if raw is None:
+                    continue
+                twips = parse_twips(raw)
+                if twips is None:
+                    return Resolved(None, kind, name, f"некорректное значение отступа в файле («{raw}»)")
+                return Resolved(sign * twips_to_mm(twips), kind, name)
         return Resolved(0.0, SourceKind.BUILTIN_DEFAULT)
 
     def line_spacing(self, paragraph: etree._Element, table_style_id: str | None = None) -> Resolved[LineSpacing]:
@@ -336,11 +348,15 @@ class StyleResolver:
             spacing = ppr.find(w("spacing"))
             if spacing is None or spacing.get(w("line")) is None:
                 continue
-            try:
-                line = float(spacing.get(w("line")))
-            except ValueError:
-                return Resolved(None, kind, name, "некорректное значение интервала в файле")
             rule = spacing.get(w("lineRule"), "auto")
+            raw = spacing.get(w("line"))
+            try:
+                line = float(raw)
+            except ValueError:
+                # Величина с единицами допустима только для точного/минимального интервала.
+                line = parse_twips(raw) if rule != "auto" else None
+            if line is None:
+                return Resolved(None, kind, name, "некорректное значение интервала в файле")
             if rule == "auto":
                 return Resolved(LineSpacing("multiple", line / LINE_SPACING_AUTO_UNIT), kind, name)
             if rule == "exact":
@@ -426,10 +442,10 @@ class StyleResolver:
         for rpr, kind, name in self._run_levels(run, paragraph_style_id, table_style_id):
             size = rpr.find(w("sz"))
             if size is not None and size.get(w("val")):
-                try:
-                    return Resolved(half_points_to_pt(float(size.get(w("val")))), kind, name)
-                except ValueError:
+                half_points = parse_half_points(size.get(w("val")))
+                if half_points is None:
                     return Resolved(None, kind, name, "некорректное значение размера шрифта в файле")
+                return Resolved(half_points_to_pt(half_points), kind, name)
         return Resolved(
             None,
             SourceKind.UNKNOWN,

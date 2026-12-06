@@ -12,8 +12,8 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont
+from PySide6.QtCore import QSettings, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QFont
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from config.loader import StandardConfig
 from core.checker import DocumentChecker
 from core.document_loader import DocumentLoadError, validate_document_file
+from core.fixer import DocumentFixer, FixResult, default_output_path
 from core.formats import FILE_DIALOG_FILTER, Pipeline
 from core.models import CheckReport
 from gui import theme
@@ -59,6 +60,9 @@ class CheckPage(QWidget):
         self._file_valid = False
         self._report: CheckReport | None = None
         self._runner = CheckRunner(self)
+        self._fixing = False
+        self.last_fix: FixResult | None = None
+        self.show_fix_dialog = True  # в тестах отключается
         self._runner.progress.connect(self._on_progress)
         self._runner.finished.connect(self._on_finished)
         self._runner.failed.connect(self._on_failed)
@@ -187,7 +191,16 @@ class CheckPage(QWidget):
         self.check_button.setObjectName("primaryButton")
         self.check_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.check_button.clicked.connect(self.start_check)
+        self.fix_button = QPushButton("Исправить и сохранить копию…")
+        self.fix_button.setObjectName("secondaryButton")
+        self.fix_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fix_button.setToolTip(
+            "Исправить найденные ошибки оформления (поля, шрифт, интервалы, отступы, заголовки, пробелы) "
+            "и сохранить результат отдельным файлом .docx. Исходный файл не изменяется."
+        )
+        self.fix_button.clicked.connect(lambda: self.fix_document())
         row.addWidget(self.choose_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.fix_button, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.check_button, alignment=Qt.AlignmentFlag.AlignVCenter)
         outer.addLayout(row)
 
@@ -310,6 +323,51 @@ class CheckPage(QWidget):
             not running and self._checker is not None and self._file_path is not None and self._file_valid
         )
         self.check_button.setText("Проверка…" if running else "Проверить")
+        self.fix_button.setVisible(self.can_fix or (running and self._fixing))
+        self.fix_button.setEnabled(not running and self.can_fix)
+        self.fix_button.setText("Исправление…" if running and self._fixing else "Исправить и сохранить копию…")
+
+    @property
+    def can_fix(self) -> bool:
+        """Исправлять есть что: проверен этот же файл, найдены замечания, и это не PDF."""
+        report = self._report
+        return (
+            self._standard is not None
+            and report is not None
+            and self._file_path is not None
+            and report.file_path == self._file_path
+            and bool(report.issues)
+            and self._file_path.suffix.lower() != ".pdf"
+        )
+
+    def fix_document(self, output: Path | None = None) -> None:
+        """Исправить документ и сохранить копию; без output — спросить имя файла."""
+        if not self.can_fix or self._runner.is_running:
+            return
+        source = self._file_path
+        if output is None:
+            chosen, _ = QFileDialog.getSaveFileName(
+                self, "Сохранить исправленную копию", str(default_output_path(source)), "Документ Word (*.docx)"
+            )
+            if not chosen:
+                return
+            output = Path(chosen)
+        if output.suffix.lower() != ".docx":
+            output = output.with_suffix(".docx")
+        if output.resolve() == source.resolve():
+            QMessageBox.warning(
+                self, "Нельзя перезаписать исходный файл",
+                "Исправленная копия сохраняется отдельным файлом. Выберите другое имя.",
+            )
+            return
+        fixer = DocumentFixer(self._standard)
+        self._fixing = True
+        self._set_file_status("Исправление документа…", "progress")
+        self._set_progress_visible(True)
+        self._on_progress(0, "Подготовка…")
+        self._runner.start_task(lambda progress: fixer.fix(source, output, progress=progress), source)
+        self._update_buttons()
+        self.status_message.emit(f"Исправление документа {source.name}…")
 
     def start_check(self) -> None:
         if self._checker is None or self._file_path is None or self._runner.is_running:
@@ -326,7 +384,12 @@ class CheckPage(QWidget):
         self.progress_bar.setValue(percent)
         self.progress_label.setText(f"{stage}  {percent}%")
 
-    def _on_finished(self, report: CheckReport) -> None:
+    def _on_finished(self, result: CheckReport | FixResult) -> None:
+        self._fixing = False
+        if isinstance(result, FixResult):
+            self._on_fixed(result)
+            return
+        report = result
         self._set_progress_visible(False)
         self._update_buttons()
         self._set_file_status("Проверка завершена", "ok")
@@ -336,7 +399,48 @@ class CheckPage(QWidget):
         )
         self.report_ready.emit(report)
 
+    def _on_fixed(self, result: FixResult) -> None:
+        self._set_progress_visible(False)
+        self.last_fix = result
+        after = result.after
+        # Дальше работаем с исправленной копией: результаты на экране — её проверка.
+        self._file_path = result.output_path
+        self.file_name_label.setText(result.output_path.name)
+        self.file_path_label.setText(str(result.output_path))
+        self._set_file_status(
+            f"Исправленная копия сохранена. Ошибок: {result.before.errors_count} → {after.errors_count}", "ok"
+        )
+        self.show_report(after)
+        self._update_buttons()
+        self.status_message.emit(f"Сохранено: {result.output_path.name}")
+        self.report_ready.emit(after)
+
+        actions = "".join(f"<li>{escape(a)}</li>" for a in result.actions) or "<li>изменений не потребовалось</li>"
+        remaining = (
+            f"<p>Осталось ошибок: <b>{after.errors_count}</b> — их нужно исправить вручную "
+            "(например, отсутствующие разделы). Подробности — на вкладке «Ошибки».</p>"
+            if after.errors_count else "<p>Ошибок оформления не осталось.</p>"
+        )
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle("Документ исправлен")
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(
+            f"<p>Исправленная копия: <b>{escape(result.output_path.name)}</b><br>"
+            f"Исходный файл не изменён.</p>"
+            f"<p>Ошибок было: <b>{result.before.errors_count}</b>, стало: <b>{after.errors_count}</b>; "
+            f"предупреждений: {result.before.warnings_count} → {after.warnings_count}.</p>"
+            f"<p>Что сделано:</p><ul>{actions}</ul>{remaining}"
+        )
+        open_button = box.addButton("Открыть документ", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Закрыть", QMessageBox.ButtonRole.RejectRole)
+        if self.show_fix_dialog:
+            box.exec()
+            if box.clickedButton() is open_button:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.output_path)))
+
     def _on_failed(self, title: str, message: str) -> None:
+        self._fixing = False
         self._set_progress_visible(False)
         self._update_buttons()
         self._set_file_status(message, "error")
@@ -387,6 +491,7 @@ class CheckPage(QWidget):
         )
         self._update_tab_titles(report)
         self.tabs.setCurrentIndex(0 if report.errors else 1 if report.warnings else 0)
+        self._update_buttons()
 
     def shutdown(self) -> None:
         """Вызывается при закрытии окна: дождаться завершения фоновой проверки."""

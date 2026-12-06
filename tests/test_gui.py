@@ -222,3 +222,61 @@ def test_check_is_saved_to_history_and_can_be_cleared(app, window, fixture_files
 def test_history_page_is_reachable(window):
     window.navigation.setCurrentRow(2)
     assert window.pages.currentWidget() is window.history_page
+
+
+def _run_fix(app, page, output) -> None:
+    loop = QEventLoop()
+    page.report_ready.connect(loop.quit)
+    page._runner.failed.connect(lambda *_: loop.quit())
+    QTimer.singleShot(30_000, loop.quit)
+    page.fix_document(output)
+    loop.exec()
+    app.processEvents()
+
+
+def test_fix_button_appears_only_after_check_with_issues(app, window, fixture_files):
+    page = window.check_page
+    page.set_file(fixture_files["05_multiple_violations.docx"])
+    assert page.fix_button.isHidden()
+    _run_check(app, page, fixture_files["05_multiple_violations.docx"])
+    assert not page.fix_button.isHidden() and page.fix_button.isEnabled()
+    _run_check(app, page, fixture_files["01_correct.docx"])
+    assert page.fix_button.isHidden(), "в правильном документе исправлять нечего"
+
+
+def test_fix_saves_copy_and_shows_rechecked_report(app, window, fixture_files, tmp_path):
+    page = window.check_page
+    page.show_fix_dialog = False
+    source = fixture_files["05_multiple_violations.docx"]
+    original_bytes = source.read_bytes()
+    _run_check(app, page, source)
+    before = page.report.errors_count
+
+    output = tmp_path / "исправлено.docx"
+    _run_fix(app, page, output)
+
+    assert output.is_file()
+    assert source.read_bytes() == original_bytes, "исходный файл не должен меняться"
+    assert page.last_fix is not None and page.last_fix.output_path == output
+    assert page.report.file_path == output
+    assert page.report.errors_count < before
+    assert window.history_page.store.count() == 2, "проверка копии тоже попадает в историю"
+
+
+def test_fix_refuses_to_overwrite_source(app, window, fixture_files, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    page = window.check_page
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: shown.append(args[1]))
+    source = fixture_files["05_multiple_violations.docx"]
+    _run_check(app, page, source)
+    page.fix_document(source)
+    assert shown and not page._runner.is_running
+
+
+def test_fix_is_not_offered_for_pdf(app, window, pdf_files):
+    page = window.check_page
+    pdf = next(iter(pdf_files.values()))
+    _run_check(app, page, pdf)
+    assert page.fix_button.isHidden()

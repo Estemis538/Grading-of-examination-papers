@@ -4,6 +4,7 @@
     python cli.py путь/к/документу.docx
     python cli.py документ.docx --standard config/templates/02_thesis.json
     python cli.py работа.pdf        # также .docm, .dotx, .doc, .rtf, .odt
+    python cli.py работа.docx --fix # исправить и сохранить копию «работа (исправлено).docx»
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import sys
 from config.loader import ConfigError, load_standard
 from core.checker import DocumentChecker
 from core.document_loader import DocumentLoadError
+from core.fixer import DocumentFixer, FixError
 from core.models import CheckReport, Issue
 from utils.paths import default_standard_path
 
@@ -48,12 +50,25 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Проверка оформления документа на соответствие стандарту.")
     parser.add_argument("document", help="путь к документу (.docx, .docm, .dotx, .dotm, .doc, .rtf, .odt, .pdf)")
     parser.add_argument("--standard", default=str(default_standard_path()), help="файл требований (JSON)")
+    parser.add_argument("--fix", action="store_true",
+                        help="исправить найденные ошибки и сохранить копию .docx (исходный файл не меняется)")
+    parser.add_argument("--output", help="имя исправленной копии (по умолчанию «<имя> (исправлено).docx»)")
     args = parser.parse_args()
 
     try:
         standard = load_standard(args.standard)
-        report = DocumentChecker(standard).check(args.document)
-    except (ConfigError, DocumentLoadError) as error:
+        if args.fix:
+            result = DocumentFixer(standard).fix(args.document, args.output)
+            print(f"Исправленная копия: {result.output_path}")
+            print(f"Ошибок: {result.before.errors_count} → {result.after.errors_count}, "
+                  f"предупреждений: {result.before.warnings_count} → {result.after.warnings_count}")
+            for action in result.actions:
+                print(f"  ✓ {action}")
+            print()
+            report = result.after
+        else:
+            report = DocumentChecker(standard).check(args.document)
+    except (ConfigError, DocumentLoadError, FixError) as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return 2
 

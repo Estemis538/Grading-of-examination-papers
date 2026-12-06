@@ -1,4 +1,4 @@
-"""Выполнение проверки в отдельном потоке.
+"""Выполнение проверки и исправления в отдельном потоке.
 
 Разбор большого документа занимает заметное время; если делать его
 в главном потоке, окно перестанет отвечать. Поэтому проверка выполняется
@@ -9,12 +9,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from core.checker import DocumentChecker
 from core.document_loader import DocumentLoadError
+from core.fixer import FixError
 
 logger = logging.getLogger(__name__)
 
@@ -24,17 +26,19 @@ class CheckWorker(QObject):
     finished = Signal(object)         # CheckReport
     failed = Signal(str, str)         # заголовок, текст ошибки для пользователя
 
-    def __init__(self, checker: DocumentChecker, path: Path) -> None:
+    def __init__(self, task: Callable[[Callable[[int, str], None]], object], path: Path) -> None:
         super().__init__()
-        self._checker = checker
+        self._task = task
         self._path = path
 
     @Slot()
     def run(self) -> None:
         try:
-            report = self._checker.check(self._path, progress=self.progress.emit)
+            report = self._task(self.progress.emit)
         except DocumentLoadError as error:
             self.failed.emit("Не удалось открыть документ", str(error))
+        except FixError as error:
+            self.failed.emit("Не удалось исправить документ", str(error))
         except MemoryError:
             self.failed.emit("Недостаточно памяти", "Документ слишком большой для проверки на этом компьютере.")
         except Exception as error:  # noqa: BLE001 — любая ошибка должна дойти до пользователя, а не уронить поток
@@ -64,10 +68,14 @@ class CheckRunner(QObject):
         return self._thread is not None
 
     def start(self, checker: DocumentChecker, path: Path) -> None:
+        self.start_task(lambda progress: checker.check(path, progress=progress), path)
+
+    def start_task(self, task: Callable[[Callable[[int, str], None]], object], path: Path) -> None:
+        """Выполнить task(progress) в фоне; результат придёт сигналом finished."""
         if self.is_running:
             return
         thread = QThread()
-        worker = CheckWorker(checker, path)
+        worker = CheckWorker(task, path)
         worker.moveToThread(thread)
 
         thread.started.connect(worker.run)
