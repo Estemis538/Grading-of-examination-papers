@@ -1,0 +1,9 @@
+# Основные зависимости
+PySide6-Essentials>=6.8      # графический интерфейс (Qt), без тяжёлых модулей WebEngine и др.
+python-docx>=1.1             # чтение DOCX
+reportlab>=4.0               # PDF-отчёты
+pymupdf>=1.24,<1.27          # чтение PDF; версии 1.27+ тянут onnxruntime/numpy (лишние ~100 МБ в сборке)
+
+# Разработка, тестирование и сборка
+pytest>=8.0
+pyinstaller>=6.0

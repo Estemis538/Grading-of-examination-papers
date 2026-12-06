@@ -1,0 +1,10 @@
+[project]
+name = "docx-checker"
+version = "0.1.0"
+description = "Система проверки оформления курсовых и дипломных работ (DOCX) на соответствие стандарту"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

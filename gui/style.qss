@@ -1,0 +1,302 @@
+/* Дизайн-система «Swiss / Editorial».
+   Фон #F6F4EF · поверхность #FFFFFF · текст #252525 · акцент #873F49
+   границы #DCD9D2 · вторичный текст #6E6A63 · подписи #9C978E
+   предупреждение #9A6B22 · успех #4F6B4C
+   Значения продублированы в gui/theme.py. */
+
+/* Шрифт приложения (Manrope 13px) задаётся в main.py через QApplication.setFont:
+   правило font-family здесь перебило бы шрифты, назначенные виджетам в коде. */
+QWidget {
+    color: #252525;
+}
+
+QMainWindow, #page, QStackedWidget, QStackedWidget > QWidget {
+    background: #F6F4EF;
+}
+
+/* --- Боковая панель ------------------------------------------------------ */
+#sidebar {
+    background: #F6F4EF;
+    border-right: 1px solid #DCD9D2;
+}
+#brandSquare   { background: #873F49; }
+#brandName     { color: #252525; }
+#sidebarStandard {
+    font-weight: 600;
+}
+
+/* --- Типографика --------------------------------------------------------- */
+#kicker        { color: #873F49; }
+#capsMuted     { color: #9C978E; }
+#capsLabel     { color: #252525; }
+#pageTitle     { color: #252525; }
+#subtitle      { color: #6E6A63; font-size: 14px; }
+#hintText      { color: #9C978E; font-size: 12px; }
+#standardName  { font-size: 14px; font-weight: 600; }
+#fileName      { font-size: 16px; font-weight: 600; }
+#filePath      { color: #6E6A63; font-size: 12px; }
+
+#demoTag {
+    color: #873F49;
+    border: 1px solid #873F49;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* --- Плашка уведомления -------------------------------------------------- */
+#notice {
+    color: #4A4741;
+    background: transparent;
+    padding: 2px 0;
+}
+#notice[state="error"] {
+    color: #873F49;
+    background: #F4EAEB;
+    border: 1px solid #E4CDD0;
+    padding: 10px 14px;
+}
+
+/* --- Панели ---------------------------------------------------------------- */
+#panel {
+    background: #FFFFFF;
+    border: 1px solid #DCD9D2;
+}
+#vRule { background: #ECE9E3; }
+
+#statValue                 { color: #252525; }
+#statValue[state="bad"]    { color: #873F49; }
+#statValue[state="warn"]   { color: #9A6B22; }
+#statValue[state="good"]   { color: #4F6B4C; }
+
+/* --- Статусы --------------------------------------------------------------- */
+#statusText                    { color: #6E6A63; font-weight: 500; }
+#statusText[kind="success"]    { color: #4F6B4C; }
+#statusText[kind="error"]      { color: #873F49; }
+#statusText[kind="warning"]    { color: #9A6B22; }
+#statusText[kind="progress"]   { color: #252525; }
+#verdictText                   { font-size: 16px; font-weight: 600; color: #6E6A63; }
+#verdictText[kind="success"]   { color: #4F6B4C; }
+#verdictText[kind="error"]     { color: #873F49; }
+#verdictText[kind="warning"]   { color: #9A6B22; }
+
+/* --- Кнопки ------------------------------------------------------------------ */
+QPushButton {
+    border-radius: 0;
+    padding: 10px 20px;
+    font-weight: 600;
+}
+#primaryButton {
+    background: #873F49;
+    color: #FFFFFF;
+    border: 1px solid #873F49;
+    min-width: 120px;
+}
+#primaryButton:hover    { background: #713440; border-color: #713440; }
+#primaryButton:pressed  { background: #5E2B35; }
+#primaryButton:disabled {
+    background: #D9C3C6;
+    border-color: #D9C3C6;
+    color: #FFFFFF;
+}
+#secondaryButton, #dangerButton {
+    background: #FFFFFF;
+    color: #252525;
+    border: 1px solid #252525;
+}
+#secondaryButton:hover  { background: #F6F4EF; }
+#secondaryButton:disabled, #dangerButton:disabled {
+    color: #B5B0A7;
+    border-color: #DCD9D2;
+}
+#dangerButton           { color: #873F49; border-color: #873F49; }
+#dangerButton:hover     { background: #F4EAEB; }
+
+#linkButton {
+    background: transparent;
+    border: none;
+    color: #873F49;
+    padding: 6px 2px;
+    font-weight: 600;
+}
+#linkButton:hover    { color: #5E2B35; text-decoration: underline; }
+#linkButton:disabled { color: #B5B0A7; }
+
+/* --- Поля ввода (редактор требований) ------------------------------------- */
+QLineEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox {
+    background: #FFFFFF;
+    border: 1px solid #DCD9D2;
+    border-radius: 0;
+    padding: 6px 8px;
+    selection-background-color: #F4EAEB;
+    selection-color: #252525;
+}
+QLineEdit:focus, QPlainTextEdit:focus, QAbstractSpinBox:focus, QComboBox:focus {
+    border: 1px solid #873F49;
+}
+QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled, QPlainTextEdit:disabled {
+    background: #F6F4EF;
+    color: #B5B0A7;
+}
+QComboBox { padding-right: 24px; min-width: 120px; }
+QComboBox::drop-down { border: none; width: 22px; }
+QComboBox QAbstractItemView {
+    background: #FFFFFF;
+    border: 1px solid #DCD9D2;
+    selection-background-color: #F4EAEB;
+    selection-color: #252525;
+    outline: none;
+}
+QCheckBox { spacing: 8px; }
+QCheckBox::indicator {
+    width: 14px;
+    height: 14px;
+    border: 1px solid #9C978E;
+    background: #FFFFFF;
+}
+QCheckBox::indicator:hover   { border-color: #873F49; }
+QCheckBox::indicator:checked {
+    background: #873F49;
+    border-color: #873F49;
+    image: url("{ICONS}/check.svg");
+}
+QCheckBox:disabled { color: #B5B0A7; }
+QCheckBox::indicator:disabled { border-color: #DCD9D2; background: #F6F4EF; }
+
+#toggleChip {
+    background: #FFFFFF;
+    border: 1px solid #DCD9D2;
+    margin-right: -1px;
+    padding: 6px 12px;
+    font-weight: 500;
+    color: #6E6A63;
+}
+#toggleChip:hover    { color: #252525; }
+#toggleChip:checked  {
+    background: #252525;
+    border-color: #252525;
+    color: #FFFFFF;
+}
+#toggleChip:disabled { color: #C9C4BB; background: #F6F4EF; }
+#toggleChip:checked:disabled { background: #B5B0A7; border-color: #B5B0A7; color: #FFFFFF; }
+
+#formLabel { color: #6E6A63; padding-top: 6px; }
+#levelStack, #levelStack > QWidget { background: #FFFFFF; }
+#editorScroll, #editorContent, #plainScroll, #plainScroll > QWidget > QWidget { background: transparent; }
+#editorContent { background: #FFFFFF; }
+
+/* --- Ход проверки ------------------------------------------------------------ */
+QProgressBar {
+    background: #ECE9E3;
+    border: none;
+}
+QProgressBar::chunk {
+    background: #873F49;
+}
+
+/* --- Вкладки результатов ----------------------------------------------------- */
+#resultTabs::pane {
+    border: 1px solid #DCD9D2;
+    background: #FFFFFF;
+    top: -1px;
+}
+#resultTabs QTabBar::tab {
+    background: transparent;
+    color: #6E6A63;
+    padding: 9px 2px 9px 2px;
+    margin-right: 26px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    font-weight: 600;
+}
+#resultTabs QTabBar::tab:selected {
+    color: #252525;
+    border-bottom: 2px solid #873F49;
+}
+#resultTabs QTabBar::tab:hover:!selected {
+    color: #252525;
+}
+
+/* --- Таблицы ----------------------------------------------------------------- */
+QTableView {
+    background: #FFFFFF;
+    border: none;
+    gridline-color: #ECE9E3;
+    selection-background-color: #F4EAEB;
+    selection-color: #252525;
+}
+QHeaderView::section {
+    background: #FFFFFF;
+    color: #9C978E;
+    border: none;
+    border-bottom: 1px solid #DCD9D2;
+    padding: 10px 8px;
+}
+
+#detailsAside {
+    background: #FBFAF7;
+    border-left: 1px solid #DCD9D2;
+}
+#issueDetails {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+#emptyStateBox { background: #FFFFFF; }
+#emptyState {
+    color: #6E6A63;
+    font-size: 14px;
+}
+#emptyState[state="good"] { color: #4F6B4C; }
+
+QTextBrowser {
+    background: #FFFFFF;
+    border: none;
+    padding: 14px 18px;
+}
+#standardView {
+    border: 1px solid #DCD9D2;
+}
+
+QSplitter::handle { background: #DCD9D2; width: 1px; height: 1px; }
+
+/* --- Прокрутка --------------------------------------------------------------- */
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 2px;
+}
+QScrollBar::handle:vertical {
+    background: #DCD9D2;
+    min-height: 32px;
+}
+QScrollBar::handle:vertical:hover { background: #C2BDB3; }
+QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+    margin: 2px;
+}
+QScrollBar::handle:horizontal {
+    background: #DCD9D2;
+    min-width: 32px;
+}
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+
+/* --- Прочее -------------------------------------------------------------------- */
+QStatusBar {
+    background: #F6F4EF;
+    border-top: 1px solid #DCD9D2;
+    color: #6E6A63;
+    font-size: 12px;
+}
+QStatusBar::item { border: none; }
+
+QToolTip {
+    background: #252525;
+    color: #FFFFFF;
+    border: none;
+    padding: 6px 8px;
+}
+
+QMessageBox { background: #FFFFFF; }

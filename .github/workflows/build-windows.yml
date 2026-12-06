@@ -1,0 +1,100 @@
+# Сборка Windows-версий программы.
+#
+# Запускается при каждом push в main (файлы — во вкладке Actions → Artifacts)
+# и при создании тега вида v0.5 — тогда обе версии публикуются в Releases:
+#   Normokontrol-Portable-<версия>.exe  — один файл, без установки, данные только на сеанс;
+#   Normokontrol-Setup-<версия>.exe     — установщик, история и шаблоны сохраняются.
+name: Сборка Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Установка зависимостей
+        run: python -m pip install -r requirements.txt
+
+      - name: Автотесты
+        run: python -m pytest
+
+      - name: Версия программы
+        id: version
+        shell: python
+        run: |
+          import os, re
+          text = open("gui/main_window.py", encoding="utf-8").read()
+          version = re.search(r'APP_VERSION = "([^"]+)"', text).group(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"version={version}\n")
+
+      - name: Сборка (PyInstaller)
+        run: python packaging/build.py all
+
+      - name: Проверка собранных программ
+        shell: pwsh
+        run: |
+          $env:DOCX_CHECKER_SMOKE_TEST = "1"
+          $env:DOCX_CHECKER_SMOKE_FILES = "$PWD\samples\Пример курсовой работы (с ошибками).docx;$PWD\samples\formats\Пример курсовой работы (с ошибками).pdf"
+          foreach ($exe in @("dist\Normokontrol-Portable.exe", "dist\Normokontrol\Normokontrol.exe")) {
+            $env:DOCX_CHECKER_SMOKE_LOG = "$PWD\smoke.log"
+            $process = Start-Process -FilePath $exe -Wait -PassThru
+            $out = Get-Content -Raw -Encoding UTF8 smoke.log
+            Write-Output "$exe (код выхода $($process.ExitCode)):" $out
+            if ($process.ExitCode -ne 0 -or $out -notmatch "SMOKE HISTORY: 2") { throw "$exe не прошёл проверку" }
+            Remove-Item smoke.log
+          }
+
+      - name: Установщик (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            $env:PATH += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          }
+          iscc /DAppVersion=${{ steps.version.outputs.version }} packaging\installer.iss
+
+      - name: Имена файлов для скачивания
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item dist\Normokontrol-Portable.exe "release\Normokontrol-Portable-$v.exe"
+          Copy-Item "dist\Normokontrol-Setup-$v.exe" release\
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Normokontrol-${{ steps.version.outputs.version }}-windows
+          path: release/*.exe
+
+      - name: Публикация в Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Нормоконтроль ${{ steps.version.outputs.version }}
+          files: release/*.exe
+          body: |
+            **Normokontrol-Setup** — установщик. История проверок, свои шаблоны и настройки сохраняются
+            (в `%APPDATA%\DocxChecker`) и остаются после перезагрузки компьютера.
+
+            **Normokontrol-Portable** — один exe без установки. Всё работает, но история и шаблоны
+            хранятся только до закрытия программы.
+
+            Для проверки файлов .doc, .odt, .rtf нужен установленный LibreOffice. Издатель: ESKA.

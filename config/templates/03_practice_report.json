@@ -1,0 +1,191 @@
+{
+  "standard": {
+    "name": "Отчёт о практике",
+    "description": "Отчёт по учебной или производственной практике",
+    "version": "0.1",
+    "is_demo": true,
+    "notice": "ВНИМАНИЕ: значения шаблона примерные и служат для демонстрации работы программы. Сверьте их с методическими указаниями своего учебного заведения и при необходимости создайте собственный шаблон."
+  },
+  "tolerances": {
+    "font_size_pt": 0.0,
+    "line_spacing": 0.01,
+    "indent_mm": 0.5,
+    "margin_mm": 1.0,
+    "page_size_mm": 1.0
+  },
+  "front_matter": {
+    "skip_before_first_heading": true
+  },
+  "page": {
+    "width_mm": 210,
+    "height_mm": 297,
+    "orientation": "portrait",
+    "margins_mm": {
+      "left": 30,
+      "right": 15,
+      "top": 20,
+      "bottom": 20
+    }
+  },
+  "body_text": {
+    "font_names": [
+      "Times New Roman"
+    ],
+    "font_sizes_pt": [
+      14
+    ],
+    "line_spacing": [
+      1.5
+    ],
+    "alignments": [
+      "justify"
+    ],
+    "first_line_indent_mm": 12.5
+  },
+  "table_text": {
+    "font_sizes_pt": [
+      10,
+      12,
+      14
+    ],
+    "line_spacing": [
+      1.0,
+      1.15,
+      1.5
+    ]
+  },
+  "headings": {
+    "levels": {
+      "1": {
+        "font_sizes_pt": [
+          14,
+          16
+        ],
+        "bold": true,
+        "alignments": [
+          "center"
+        ],
+        "all_caps": true,
+        "trailing_period_allowed": false,
+        "starts_on_new_page": false
+      },
+      "2": {
+        "font_sizes_pt": [
+          14
+        ],
+        "bold": true,
+        "alignments": [
+          "left",
+          "justify"
+        ],
+        "all_caps": false,
+        "trailing_period_allowed": false,
+        "starts_on_new_page": false
+      },
+      "3": {
+        "font_sizes_pt": [
+          14
+        ],
+        "bold": true,
+        "alignments": [
+          "left",
+          "justify"
+        ],
+        "all_caps": false,
+        "trailing_period_allowed": false,
+        "starts_on_new_page": false
+      }
+    }
+  },
+  "page_numbering": {
+    "required": true,
+    "position": "footer",
+    "alignments": [
+      "center",
+      "right"
+    ],
+    "title_page_without_number": true
+  },
+  "whitespace": {
+    "max_consecutive_empty_paragraphs": 1,
+    "check_double_spaces": true,
+    "check_leading_trailing_spaces": true,
+    "check_space_before_punctuation": true
+  },
+  "structure": {
+    "check_order": true,
+    "required_sections": [
+      {
+        "title": "Содержание",
+        "alternatives": [
+          "Оглавление"
+        ]
+      },
+      {
+        "title": "Введение",
+        "alternatives": []
+      },
+      {
+        "title": "Заключение",
+        "alternatives": []
+      },
+      {
+        "title": "Список использованных источников",
+        "alternatives": [
+          "Список литературы",
+          "Список использованной литературы"
+        ]
+      }
+    ]
+  },
+  "rules": {
+    "page_size": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "page_margins": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "font_name": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "font_size": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "line_spacing": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "alignment": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "first_line_indent": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "headings": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "page_numbering": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "required_sections": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "empty_paragraphs": {
+      "enabled": true,
+      "severity": "warning"
+    },
+    "extra_spaces": {
+      "enabled": true,
+      "severity": "warning"
+    }
+  }
+}
