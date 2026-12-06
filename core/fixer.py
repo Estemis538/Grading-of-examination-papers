@@ -32,7 +32,7 @@ from docx.document import Document as DocxDocument
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Mm, Pt
+from docx.shared import Mm, Pt, RGBColor
 from docx.styles.style import StyleFactory
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
@@ -60,6 +60,12 @@ _THEME_FONT_ATTRS = ("asciiTheme", "hAnsiTheme", "cstheme", "eastAsiaTheme")
 _FONT_KINDS = (ElementKind.BODY, ElementKind.LIST, ElementKind.TABLE_TEXT, ElementKind.HEADING, ElementKind.CAPTION)
 _TEXT_KINDS = (ElementKind.BODY, ElementKind.LIST, ElementKind.HEADING, ElementKind.CAPTION, ElementKind.TABLE_TEXT)
 _SPACE = "[  ]"
+# Разделы, которые располагаются перед основной частью (главами) работы.
+_FRONT_SECTIONS = {
+    "СОДЕРЖАНИЕ", "ОГЛАВЛЕНИЕ", "ВВЕДЕНИЕ", "РЕФЕРАТ", "АННОТАЦИЯ", "ABSTRACT",
+    "ПЕРЕЧЕНЬ СОКРАЩЕНИЙ", "СПИСОК СОКРАЩЕНИЙ", "ОБОЗНАЧЕНИЯ И СОКРАЩЕНИЯ", "ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ",
+    "ОПРЕДЕЛЕНИЯ", "НОРМАТИВНЫЕ ССЫЛКИ",
+}
 
 ProgressCallback = Callable[[int, str], None]
 
@@ -75,6 +81,7 @@ class FixResult:
     before: CheckReport
     after: CheckReport
     actions: list[str] = field(default_factory=list)
+    todo: list[str] = field(default_factory=list)   # что автор должен доделать сам
 
     @property
     def fixed_errors(self) -> int:
@@ -220,6 +227,7 @@ class DocumentFixer:
         report_progress(75, "Нумерация страниц…")
         model = build_document_model(document, source, self.config.skip_front_matter)
         self._fix_page_numbering(document, model, actions)
+        todo = self._add_missing_sections(document, model, actions)
         self._drop_macros(document, actions)
 
         report_progress(85, "Сохранение исправленного документа…")
@@ -235,7 +243,7 @@ class DocumentFixer:
         except DocumentLoadError as error:
             raise FixError(f"Исправленный документ сохранён, но не открывается для проверки: {error}") from None
         report_progress(100, "Готово")
-        return FixResult(source, output, before, after, actions.lines())
+        return FixResult(source, output, before, after, actions.lines(), todo)
 
     # --- Страница ------------------------------------------------------------------
 
@@ -384,6 +392,7 @@ class DocumentFixer:
             if settings.all_caps:
                 style.font.all_caps = True
             style.paragraph_format.alignment = _ALIGNMENTS[settings.alignments[0]]
+            style.font.color.rgb = RGBColor(0, 0, 0)  # в стандартном стиле Word заголовки синие
             if settings.starts_on_new_page:
                 style.paragraph_format.page_break_before = True
             if self._enabled("font_name"):
@@ -610,6 +619,127 @@ class DocumentFixer:
                 paragraph.element.get_or_add_pPr().style = heading_style_id
                 actions.add("Название раздела оформлено стилем «Заголовок 1»")
 
+    # --- Отсутствующие разделы -----------------------------------------------------
+
+    def _add_missing_sections(self, document: DocxDocument, model: DocumentModel, actions: _Actions) -> list[str]:
+        """Добавить заголовки обязательных разделов, которых нет в документе.
+
+        Раздел ставится на своё место по порядку из шаблона. Под заголовком —
+        заготовка, выделенная жёлтым: текст раздела должен написать автор.
+        Для «Содержания» вставляется поле автоматического оглавления.
+        Возвращает список того, что автору нужно доделать.
+        """
+        if not self._enabled("required_sections"):
+            return []
+        required = self.config.structure.required_sections
+        candidates = [p for p in model.paragraphs
+                      if not p.in_table and p.kind is not ElementKind.TOC and p.text.strip()]
+        found: list[ParagraphInfo | None] = []
+        for section in required:
+            wanted = {normalize_title(t) for t in section.all_titles}
+            found.append(next((p for p in candidates if normalize_title(p.text) in wanted), None))
+        if all(found):
+            return []
+
+        # Начало основной части: первая глава (заголовок, не являющийся обязательным разделом).
+        # Разделы, которые по смыслу стоят перед ней (содержание, введение и т. п.), вставляются до неё.
+        all_required = {normalize_title(t) for section in required for t in section.all_titles}
+        main_start = next(
+            (p for p in model.paragraphs
+             if p.kind is ElementKind.HEADING and not p.is_front_matter and not p.in_table
+             and normalize_title(p.text) not in all_required),
+            None,
+        )
+
+        body = document.element.body
+        heading_style_id = self._heading_style_id(document)
+        todo: list[str] = []
+        toc_added = False
+        for index, section in enumerate(required):
+            if found[index] is not None:
+                continue
+            anchor = next((f for f in found[index + 1:] if f is not None), None)
+            if main_start is not None and normalize_title(section.title) in _FRONT_SECTIONS and (
+                anchor is None or anchor.number > main_start.number
+            ):
+                anchor = main_start
+            anchor_el = self._top_level(anchor.element, body) if anchor is not None else None
+            is_toc = normalize_title(section.title) in ("СОДЕРЖАНИЕ", "ОГЛАВЛЕНИЕ")
+
+            heading = self._new_paragraph(body, anchor_el)
+            heading.get_or_add_pPr().style = heading_style_id
+            self._format_new_heading(Paragraph(heading, None), section.title)
+            filler = self._new_paragraph(body, anchor_el)
+            filler_paragraph = Paragraph(filler, None)
+            if is_toc:
+                _add_toc_field(filler_paragraph)
+                toc_added = True
+                todo.append("Обновите содержание: щёлкните по нему правой кнопкой → «Обновить поле» "
+                            "(Word обычно предлагает это сам при открытии).")
+            else:
+                run = filler_paragraph.add_run(f"[Напишите здесь текст раздела «{section.title}».]")
+                run.font.highlight_color = 7  # WD_COLOR_INDEX.YELLOW
+                # Пустой фрагмент без выделения в конце: иначе LibreOffice переносит выделение
+                # последнего абзаца документа на номер страницы в колонтитуле.
+                filler_paragraph.add_run("")
+                todo.append(f"Напишите текст раздела «{section.title}» — на его месте выделенная жёлтым заготовка.")
+            self._format_new_body(filler_paragraph)
+            actions.add(f"Добавлен раздел «{section.title}»")
+
+        if toc_added:
+            settings = document.settings.element
+            update = settings.find(qn("w:updateFields"))
+            if update is None:
+                update = OxmlElement("w:updateFields")
+                settings.append(update)
+            update.set(qn("w:val"), "true")
+        return todo
+
+    @staticmethod
+    def _top_level(element: etree._Element, body: etree._Element) -> etree._Element:
+        while element.getparent() is not None and element.getparent() is not body:
+            element = element.getparent()
+        return element
+
+    @staticmethod
+    def _new_paragraph(body: etree._Element, before: etree._Element | None) -> etree._Element:
+        paragraph = OxmlElement("w:p")
+        if before is not None:
+            before.addprevious(paragraph)
+        elif len(body) and body[-1].tag == qn("w:sectPr"):
+            body[-1].addprevious(paragraph)
+        else:
+            body.append(paragraph)
+        return paragraph
+
+    def _format_new_heading(self, paragraph: Paragraph, title: str) -> None:
+        settings = self.config.heading_levels.get(1)
+        run = paragraph.add_run(title)
+        _set_fonts(run._r.get_or_add_rPr(), self.config.body_text.font_names[0])
+        run.font.color.rgb = RGBColor(0, 0, 0)
+        fmt = paragraph.paragraph_format
+        fmt.first_line_indent = Mm(0)
+        if settings is None:
+            return
+        run.font.size = Pt(settings.font_sizes_pt[0])
+        if settings.bold is not None:
+            run.font.bold = settings.bold
+        if settings.all_caps:
+            run.font.all_caps = True
+        fmt.alignment = _ALIGNMENTS[settings.alignments[0]]
+        if settings.starts_on_new_page:
+            fmt.page_break_before = True
+
+    def _format_new_body(self, paragraph: Paragraph) -> None:
+        settings = self.config.body_text
+        fmt = paragraph.paragraph_format
+        fmt.alignment = _ALIGNMENTS[settings.alignments[0]]
+        _apply_indent(fmt, settings.first_line_indent_mm)
+        fmt.line_spacing = settings.line_spacing[0]
+        for run in paragraph.runs:
+            _set_fonts(run._r.get_or_add_rPr(), settings.font_names[0])
+            run.font.size = Pt(settings.font_sizes_pt[0])
+
     def _heading_style_id(self, document: DocxDocument) -> str:
         """Стиль «Заголовок 1»; если в документе его нет — создать по требованиям шаблона."""
         try:
@@ -621,6 +751,7 @@ class DocumentFixer:
         style = document.styles.add_style("Heading 1", WD_STYLE_TYPE.PARAGRAPH)
         style.element.get_or_add_pPr()._insert_outlineLvl(OxmlElement("w:outlineLvl")).set(qn("w:val"), "0")
         style.paragraph_format.keep_with_next = True
+        style.font.color.rgb = RGBColor(0, 0, 0)
         settings = self.config.heading_levels.get(1)
         if settings is not None:
             style.font.size = Pt(settings.font_sizes_pt[0])
@@ -685,6 +816,27 @@ class DocumentFixer:
             if rel.reltype.endswith("/vbaProject") and not rel.is_external:
                 del document.part.rels[rel_id]
                 actions.add("Удалены макросы (формат .docx их не поддерживает)")
+
+
+def _add_toc_field(paragraph: Paragraph) -> None:
+    """Поле оглавления (как Ссылки → Оглавление). Word заполнит его при обновлении полей."""
+    run = paragraph.add_run()
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    begin.set(qn("w:dirty"), "true")
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = ' TOC \\o "1-3" \\h \\z \\u '
+    separate = OxmlElement("w:fldChar")
+    separate.set(qn("w:fldCharType"), "separate")
+    run._r.append(begin)
+    run._r.append(instr)
+    run._r.append(separate)
+    paragraph.add_run("Обновите содержание: правая кнопка мыши → «Обновить поле».")
+    end_run = paragraph.add_run()
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    end_run._r.append(end)
 
 
 def _add_page_field(paragraph: Paragraph) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import zipfile
+
 import docx
 import pytest
 
@@ -29,13 +31,33 @@ def test_single_violation_is_fixed_completely(fixer, fixture_files, tmp_path, na
     assert result.actions
 
 
-def test_multiple_violations_leave_only_what_needs_the_author(fixer, fixture_files, tmp_path):
+def test_multiple_violations_are_all_fixed(fixer, fixture_files, tmp_path):
     result = fixer.fix(fixture_files["05_multiple_violations.docx"], tmp_path / "out.docx")
-    remaining = {issue.rule_id for issue in result.after.errors}
-    # Отсутствующий раздел автоматически не дописать — он остаётся в отчёте.
-    assert remaining <= {"required_sections"}
+    assert result.before.errors_count > 0
+    assert result.after.errors_count == 0
     assert result.after.warnings_count == 0
-    assert result.fixed_errors >= result.before.errors_count - 1
+    # Недостающий раздел добавлен заготовкой — его текст пишет автор.
+    assert any("Заключение" in item for item in result.todo)
+
+
+def test_missing_sections_are_added_in_template_order(fixer, tmp_path):
+    doc = docx.Document()
+    doc.add_paragraph("Курсовая работа")
+    doc.add_heading("1 Анализ предметной области", 1)
+    doc.add_paragraph("Текст основной части. " * 10)
+    source = tmp_path / "bare.docx"
+    doc.save(str(source))
+
+    result = fixer.fix(source, tmp_path / "out.docx")
+    assert result.after.errors_count == 0
+    texts = [p.text for p in docx.Document(str(result.output_path)).paragraphs if p.text.strip()]
+    order = [texts.index(t) for t in ("Содержание", "Введение", "1 Анализ предметной области", "Заключение")]
+    assert order == sorted(order), texts
+    with zipfile.ZipFile(result.output_path) as archive:
+        document_xml = archive.read("word/document.xml").decode()
+        settings_xml = archive.read("word/settings.xml").decode()
+    assert " TOC " in document_xml, "в «Содержание» вставлено поле оглавления"
+    assert "updateFields" in settings_xml
 
 
 def test_source_file_is_never_modified(fixer, fixture_files, tmp_path):
@@ -85,7 +107,7 @@ def test_pdf_cannot_be_fixed(fixer, pdf_files, tmp_path):
 @pytest.mark.parametrize("name", ["strict_violations.docx", "word2007_violations.docx", "no_styles.docx"])
 def test_documents_from_other_word_versions_are_fixed(fixer, compat_files, tmp_path, name):
     result = fixer.fix(compat_files[name], tmp_path / "out.docx")
-    assert {i.rule_id for i in result.after.errors} <= {"required_sections"}
+    assert result.after.errors_count == 0
     # Копия — обычный DOCX, который открывает python-docx (и Word).
     docx.Document(str(result.output_path))
 

@@ -234,14 +234,29 @@ def _run_fix(app, page, output) -> None:
     app.processEvents()
 
 
-def test_fix_button_appears_only_after_check_with_issues(app, window, fixture_files):
+def test_fix_button_available_right_after_choosing_file(window, fixture_files):
     page = window.check_page
+    assert not page.fix_button.isEnabled(), "без файла создавать нечего"
     page.set_file(fixture_files["05_multiple_violations.docx"])
-    assert page.fix_button.isHidden()
-    _run_check(app, page, fixture_files["05_multiple_violations.docx"])
-    assert not page.fix_button.isHidden() and page.fix_button.isEnabled()
-    _run_check(app, page, fixture_files["01_correct.docx"])
-    assert page.fix_button.isHidden(), "в правильном документе исправлять нечего"
+    assert page.fix_button.isEnabled(), "проверять заранее не обязательно"
+    page.set_file(fixture_files["old_word_format.docx"])
+    assert not page.fix_button.isEnabled()
+
+
+def test_fix_without_check_saves_next_to_source(app, window, fixture_files, tmp_path):
+    import shutil
+
+    page = window.check_page
+    page.show_fix_dialog = False
+    source = tmp_path / "Курсовая.docx"
+    shutil.copyfile(fixture_files["05_multiple_violations.docx"], source)
+    page.set_file(source)
+    _run_fix(app, page, None)
+    expected = tmp_path / "Курсовая (исправлено).docx"
+    assert expected.is_file()
+    assert page.report.file_path == expected
+    assert page.report.errors_count == 0
+    assert page.last_fix.todo, "автор должен узнать, что дописать в добавленные разделы"
 
 
 def test_fix_saves_copy_and_shows_rechecked_report(app, window, fixture_files, tmp_path):
@@ -279,4 +294,4 @@ def test_fix_is_not_offered_for_pdf(app, window, pdf_files):
     page = window.check_page
     pdf = next(iter(pdf_files.values()))
     _run_check(app, page, pdf)
-    assert page.fix_button.isHidden()
+    assert not page.fix_button.isEnabled()

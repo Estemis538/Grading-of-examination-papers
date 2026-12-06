@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import os
 from html import escape
 from pathlib import Path
 
@@ -41,6 +42,7 @@ from gui.widgets.issues_panel import IssuesPanel
 from gui.widgets.stats_panel import StatsPanel
 
 _LAST_DIR_KEY = "check/last_directory"
+FIX_BUTTON_TEXT = "Сделать правильный файл"
 
 # Соответствие состояний файла видам статуса дизайн-системы.
 _FILE_STATUS_KIND = {"ok": "success", "error": "error", "progress": "progress", "": "neutral"}
@@ -188,20 +190,21 @@ class CheckPage(QWidget):
         self.choose_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.choose_button.clicked.connect(self.choose_file)
         self.check_button = QPushButton("Проверить")
-        self.check_button.setObjectName("primaryButton")
+        self.check_button.setObjectName("secondaryButton")
         self.check_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.check_button.clicked.connect(self.start_check)
-        self.fix_button = QPushButton("Исправить и сохранить копию…")
-        self.fix_button.setObjectName("secondaryButton")
+        self.fix_button = QPushButton(FIX_BUTTON_TEXT)
+        self.fix_button.setObjectName("primaryButton")
         self.fix_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fix_button.setToolTip(
-            "Исправить найденные ошибки оформления (поля, шрифт, интервалы, отступы, заголовки, пробелы) "
-            "и сохранить результат отдельным файлом .docx. Исходный файл не изменяется."
+            "Создать рядом с документом новый файл «… (исправлено).docx», оформленный по требованиям "
+            "выбранного шаблона: поля, шрифт, интервалы, отступы, заголовки, нумерация страниц, "
+            "недостающие разделы. Исходный файл не изменяется."
         )
         self.fix_button.clicked.connect(lambda: self.fix_document())
         row.addWidget(self.choose_button, alignment=Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(self.fix_button, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.check_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.fix_button, alignment=Qt.AlignmentFlag.AlignVCenter)
         outer.addLayout(row)
 
         progress_row = QHBoxLayout()
@@ -323,28 +326,29 @@ class CheckPage(QWidget):
             not running and self._checker is not None and self._file_path is not None and self._file_valid
         )
         self.check_button.setText("Проверка…" if running else "Проверить")
-        self.fix_button.setVisible(self.can_fix or (running and self._fixing))
         self.fix_button.setEnabled(not running and self.can_fix)
-        self.fix_button.setText("Исправление…" if running and self._fixing else "Исправить и сохранить копию…")
+        self.fix_button.setText("Создание файла…" if running and self._fixing else FIX_BUTTON_TEXT)
 
     @property
     def can_fix(self) -> bool:
-        """Исправлять есть что: проверен этот же файл, найдены замечания, и это не PDF."""
-        report = self._report
+        """Выбран документ, который можно исправить (не PDF), и задан шаблон требований."""
         return (
             self._standard is not None
-            and report is not None
             and self._file_path is not None
-            and report.file_path == self._file_path
-            and bool(report.issues)
+            and self._file_valid
             and self._file_path.suffix.lower() != ".pdf"
         )
 
     def fix_document(self, output: Path | None = None) -> None:
-        """Исправить документ и сохранить копию; без output — спросить имя файла."""
+        """Создать правильный файл рядом с исходным (или в output).
+
+        Если в папку исходного файла записать нельзя — спросить, куда сохранить.
+        """
         if not self.can_fix or self._runner.is_running:
             return
         source = self._file_path
+        if output is None and os.access(source.parent, os.W_OK):
+            output = default_output_path(source)
         if output is None:
             chosen, _ = QFileDialog.getSaveFileName(
                 self, "Сохранить исправленную копию", str(default_output_path(source)), "Документ Word (*.docx)"
@@ -408,7 +412,7 @@ class CheckPage(QWidget):
         self.file_name_label.setText(result.output_path.name)
         self.file_path_label.setText(str(result.output_path))
         self._set_file_status(
-            f"Исправленная копия сохранена. Ошибок: {result.before.errors_count} → {after.errors_count}", "ok"
+            f"Правильный файл создан. Ошибок: {result.before.errors_count} → {after.errors_count}", "ok"
         )
         self.show_report(after)
         self._update_buttons()
@@ -417,27 +421,33 @@ class CheckPage(QWidget):
 
         actions = "".join(f"<li>{escape(a)}</li>" for a in result.actions) or "<li>изменений не потребовалось</li>"
         remaining = (
-            f"<p>Осталось ошибок: <b>{after.errors_count}</b> — их нужно исправить вручную "
-            "(например, отсутствующие разделы). Подробности — на вкладке «Ошибки».</p>"
-            if after.errors_count else "<p>Ошибок оформления не осталось.</p>"
+            f"<p>Осталось ошибок: <b>{after.errors_count}</b> — их нужно исправить вручную. "
+            "Подробности — на вкладке «Ошибки».</p>"
+            if after.errors_count else "<p><b>Ошибок оформления не осталось.</b></p>"
         )
+        if result.todo:
+            remaining += "<p>Доделайте сами:</p><ul>" + "".join(f"<li>{escape(t)}</li>" for t in result.todo) + "</ul>"
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Information)
-        box.setWindowTitle("Документ исправлен")
+        box.setWindowTitle("Правильный файл создан")
         box.setTextFormat(Qt.TextFormat.RichText)
         box.setText(
-            f"<p>Исправленная копия: <b>{escape(result.output_path.name)}</b><br>"
+            f"<p>Создан файл: <b>{escape(result.output_path.name)}</b><br>"
+            f"Папка: {escape(str(result.output_path.parent))}<br>"
             f"Исходный файл не изменён.</p>"
             f"<p>Ошибок было: <b>{result.before.errors_count}</b>, стало: <b>{after.errors_count}</b>; "
             f"предупреждений: {result.before.warnings_count} → {after.warnings_count}.</p>"
             f"<p>Что сделано:</p><ul>{actions}</ul>{remaining}"
         )
         open_button = box.addButton("Открыть документ", QMessageBox.ButtonRole.ActionRole)
+        folder_button = box.addButton("Открыть папку", QMessageBox.ButtonRole.ActionRole)
         box.addButton("Закрыть", QMessageBox.ButtonRole.RejectRole)
         if self.show_fix_dialog:
             box.exec()
             if box.clickedButton() is open_button:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.output_path)))
+            elif box.clickedButton() is folder_button:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.output_path.parent)))
 
     def _on_failed(self, title: str, message: str) -> None:
         self._fixing = False
