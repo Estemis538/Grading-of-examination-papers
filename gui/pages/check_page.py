@@ -35,6 +35,7 @@ from core.document_loader import DocumentLoadError, validate_document_file
 from core.fixer import DocumentFixer, FixResult, default_output_path
 from core.formats import FILE_DIALOG_FILTER, Pipeline
 from core.models import CheckReport
+from reports.pdf_report import build_pdf_report
 from gui import theme
 from gui.check_worker import CheckRunner
 from gui.widgets.decor import CapsLabel, FileGlyph, GeometricMark, SectionHeader, StatusIndicator, ThinRule
@@ -202,7 +203,13 @@ class CheckPage(QWidget):
             "недостающие разделы. Исходный файл не изменяется."
         )
         self.fix_button.clicked.connect(lambda: self.fix_document())
+        self.pdf_button = QPushButton("PDF-отчёт…")
+        self.pdf_button.setObjectName("secondaryButton")
+        self.pdf_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pdf_button.setToolTip("Сохранить результаты проверки в PDF-файл.")
+        self.pdf_button.clicked.connect(lambda: self.export_pdf())
         row.addWidget(self.choose_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.pdf_button, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.check_button, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.fix_button, alignment=Qt.AlignmentFlag.AlignVCenter)
         outer.addLayout(row)
@@ -327,6 +334,7 @@ class CheckPage(QWidget):
         )
         self.check_button.setText("Проверка…" if running else "Проверить")
         self.fix_button.setEnabled(not running and self.can_fix)
+        self.pdf_button.setEnabled(not running and self._report is not None)
         self.fix_button.setText("Создание файла…" if running and self._fixing else FIX_BUTTON_TEXT)
 
     @property
@@ -462,6 +470,27 @@ class CheckPage(QWidget):
     @property
     def report(self) -> CheckReport | None:
         return self._report
+
+    def export_pdf(self, output: Path | None = None) -> Path | None:
+        """Сохранить текущий отчёт в PDF. Без аргумента спрашивает, куда сохранить."""
+        report = self._report
+        if report is None:
+            return None
+        if output is None:
+            default = report.file_path.with_name(f"{report.file_path.stem} (отчёт).pdf")
+            chosen, _ = QFileDialog.getSaveFileName(self, "Сохранить PDF-отчёт", str(default), "PDF (*.pdf)")
+            if not chosen:
+                return None
+            output = Path(chosen)
+        if output.suffix.lower() != ".pdf":
+            output = output.with_suffix(".pdf")
+        try:
+            build_pdf_report(report, output)
+        except OSError as error:
+            QMessageBox.warning(self, "Не удалось сохранить отчёт", str(error))
+            return None
+        self.status_message.emit(f"PDF-отчёт сохранён: {output}")
+        return output
 
     def _clear_results(self) -> None:
         self._report = None

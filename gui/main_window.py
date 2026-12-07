@@ -27,7 +27,7 @@ from gui.widgets.navigation import Navigation
 from utils.paths import builtin_templates_dir, default_standard_path, history_db_path, is_session_mode, user_data_dir
 
 APP_TITLE = "Проверка оформления работ"
-APP_VERSION = "0.6"
+APP_VERSION = "0.7"
 APP_PUBLISHER = "ESKA"
 
 

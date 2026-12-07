@@ -295,3 +295,12 @@ def test_fix_is_not_offered_for_pdf(app, window, pdf_files):
     pdf = next(iter(pdf_files.values()))
     _run_check(app, page, pdf)
     assert not page.fix_button.isEnabled()
+
+
+def test_gui_export(window, fixture_files, tmp_path):
+    page = window.check_page
+    assert not page.pdf_button.isEnabled()
+    page.show_report(page._checker.check(fixture_files["05_multiple_violations.docx"]))
+    assert page.pdf_button.isEnabled()
+    out = page.export_pdf(tmp_path / "gui_report")
+    assert out == tmp_path / "gui_report.pdf" and out.exists()

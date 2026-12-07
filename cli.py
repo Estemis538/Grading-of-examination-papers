@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from config.loader import ConfigError, load_standard
 from core.checker import DocumentChecker
@@ -53,6 +54,7 @@ def main() -> int:
     parser.add_argument("--fix", action="store_true",
                         help="исправить найденные ошибки и сохранить копию .docx (исходный файл не меняется)")
     parser.add_argument("--output", help="имя исправленной копии (по умолчанию «<имя> (исправлено).docx»)")
+    parser.add_argument("--pdf", help="сохранить отчёт о проверке в PDF-файл")
     args = parser.parse_args()
 
     try:
@@ -73,6 +75,10 @@ def main() -> int:
         return 2
 
     print_report(report)
+    if args.pdf:
+        from reports.pdf_report import build_pdf_report
+
+        print(f"PDF-отчёт: {build_pdf_report(report, Path(args.pdf))}")
     return 1 if report.errors_count else 0
 
 
