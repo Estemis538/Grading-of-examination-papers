@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QProgressBar,
+    QSizePolicy,
     QPushButton,
     QTabWidget,
     QTextBrowser,
@@ -208,6 +209,12 @@ class CheckPage(QWidget):
         self.pdf_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pdf_button.setToolTip("Сохранить результаты проверки в PDF-файл.")
         self.pdf_button.clicked.connect(lambda: self.export_pdf())
+        # Кнопки не сжимаются до обрезанного текста; длинное имя файла сворачивается само.
+        for button in (self.choose_button, self.check_button, self.fix_button, self.pdf_button):
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            button.setMinimumWidth(button.sizeHint().width() + 24)
+        self.fix_button.setMinimumWidth(self.fix_button.fontMetrics().horizontalAdvance("Создание файла…") + 56)
+        self.file_name_label.setWordWrap(True)
         row.addWidget(self.choose_button, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.pdf_button, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.check_button, alignment=Qt.AlignmentFlag.AlignVCenter)
